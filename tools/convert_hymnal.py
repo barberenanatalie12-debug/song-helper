@@ -134,7 +134,13 @@ def read_page(page, pno):
         for c, want in zip(run, order[run[0]['c']] if run else []):
             if abs((c['y'] - a) / half - want) > .6: break
             sig.append(c['c'])
-        ev.append(dict(kind='sys', y=a, bottom=b, chords=sorted(chords), bad=bad, labels=labels, marks=marks, low=low, verses=verses, sig=sig.count(SHARP)-sig.count(FLAT), page=pno))
+        # First and second endings are a bracket above the staff with a number like "1." on it.
+        # The bracket is a horizontal line above the staff; its number sits at the left end.
+        labels_v = [(c['x'], c['c']) for c in words if c['c'] in '12' and a - 22 < c['y'] < a - 2 and any(q['c'] == '.' and 0 < q['x'] - c['x'] < 5 and abs(q['y'] - c['y']) < 1 for q in words)]
+        segs = sorted({(round(it[1].x, 1), round(it[2].x, 1)) for d in page.get_drawings() for it in d['items'] if it[0] == 'l' and abs(it[1].y - it[2].y) < .3 and a - 22 < it[1].y < a - 5 and abs(it[2].x - it[1].x) > 10})
+        brackets = [(x0, x1, dg) for x0, x1 in segs for x, dg in labels_v if abs(x - x0) < 6]
+        volta = bool(labels_v)
+        ev.append(dict(kind='sys', y=a, bottom=b, chords=sorted(chords), bad=bad, labels=labels, marks=marks, low=low, verses=verses, sig=sig.count(SHARP)-sig.count(FLAT), page=pno, volta=volta, brackets=brackets))
     for l in lines_of([c for c in words if not any(a-25 < c['y'] < b+2 for a, b in st)]):
         t = re.sub(r'\s+', ' ', text_of(l)).strip()
         m = re.match(r'^(Letra y M.sica|Letra|M.sica)\s*:\s*(.+)', t)

@@ -148,6 +148,7 @@ def song_abc(song, pages, split_syllables):
     meter = None; lines = []; prev = None; sums = []
     for sy in song['systems']:
         music, sh = pages(sy['page']); a, b = sy['y'], sy['bottom']
+        if sy.get('volta') and not sy.get('brackets'): raise Unsure('first and second endings')
         if any(c['c'] == '' and c['size'] < 17 and a - 30 < c['y'] < b + 5 for c in music) or sy.get('triplet'): raise Unsure('triplets')
         clef = min(c['x'] for c in music if c['c'] == '' and a - 3 < c['y'] < b + 3)
         m = meter_of(music, a, b)
@@ -163,9 +164,20 @@ def song_abc(song, pages, split_syllables):
             if c['c'] in ACC and c['size'] > 17 and c['x'] > start and a - 4 < c['y'] < b + 4 and not any(0 < h['x'] - c['x'] < 26 and abs(h['y'] - c['y']) < 1.6 for h in heads): raise Unsure('key changes mid-line')
         row, flat = [], []
         for g, l, r in measures(music, a, b, start, sh, gs):
-            near = [c for c in music if c['c'] == '' and a < c['y'] < b and (0 < c['x'] - l < 8 and l > start or -9 < c['x'] - r < 0) and not any(0 < c['x'] - h['x'] < 13 for q in g for h in q['heads'])]
-            if len(near) >= 2: raise Unsure('repeat signs')
+            # A repeat sign is two dots beside a barline: after the bar it opens a repeat, before it closes one.
+            dots = [c for c in music if c['c'] == '' and a < c['y'] < b and not any(0 < c['x'] - h['x'] < 13 and abs(c['y'] - h['y']) < 1.6 for q in g for h in q['heads'])]
+            opens = [c for c in dots if 0 < c['x'] - l < 8]; closes = [c for c in dots if -9 < c['x'] - r < 0]
+            if len(opens) not in (0, 2) or len(closes) not in (0, 2): raise Unsure('repeat signs')
             mel, total = melody_of(g, want); row.append(mel); flat += mel; sums.append(total)
+            # A first or second ending is a bracket above the staff: its measures go in order, the first ending before the second.
+            inside = [(x0, dg) for x0, x1, dg in sy.get('brackets', []) if x0 - 5 <= l and r <= x1 + 5]
+            if sy.get('brackets') and len(inside) > 1: raise Unsure('endings overlap')
+            if inside and mel:
+                mel[0]['ending'] = inside[0][1]
+                if abs(inside[0][0] - l) > 6: raise Unsure('ending bracket does not start at a barline')
+            elif sy.get('brackets') and any(abs(x0 - l) < 6 for x0, x1, dg in sy['brackets']): raise Unsure('ending bracket with no notes')
+            if mel and opens: mel[0]['rep_start'] = True
+            if mel and closes: mel[-1]['rep_end'] = True
         notes = [g for g in flat if g['pitch'] is not None]
         if not notes: raise Unsure('no notes')
         for g, h in zip(([prev] if prev else []) + notes, notes if prev else notes[1:]):
@@ -222,8 +234,16 @@ def write_abc(meter, lines, key):
                 s += (g['acc'] + abc_pitch(g['pitch']) if g['pitch'] is not None else 'z') + abc_len(g['dur']) + ('-' if g.get('tie') else '')
                 beamed = nx and g['stem'] and nx['stem'] and any(r.x0 - 1 < g['stem'] and nx['stem'] < r.x1 + 1 and r.y0 - 9 < g['end'] < r.y1 + 9 for r in L['beams'])
                 s += '' if beamed else ' '
-            bars.append(s.strip())
-        out.append(' | '.join(bars) + (' |]' if li == last else ' |'))
+            bars.append((s.strip(), bool(mel and mel[0].get('rep_start')), bool(mel and mel[-1].get('rep_end')), mel[0].get('ending') if mel else None))
+        line = ''
+        for k, (text, start_rep, end_rep, ending) in enumerate(bars):
+            if k:
+                prev_end = bars[k-1][2]
+                line += ' ' + (':||:' if prev_end and start_rep else ':|' if prev_end else '|:' if start_rep else '|') + ' '
+            if ending: line += f'[{ending} '
+            line += text
+        line += ':|' if bars and bars[-1][2] else ' |]' if li == last else ' |'
+        out.append(line.strip())
         for w in L['words']:
             t = ''; prev = None; end = max((i for i, x in enumerate(w) if x), default=-1)
             for i, x in enumerate(w):
